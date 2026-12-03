@@ -5,7 +5,7 @@ U.S. and Minnesota beef cattle inventory, 1920–2022 (USDA NASS data as of Jan 
 ---
 
 ## Purpose
-This repository currently contains the **P3 Serving Output, Number Check & Change Trace**. This step adds the serving layer along with checks to ensure the pipeline is functioning properly. The build explanation, run order and check results are included at the bottom of [p2-build.md](../docs/p2-build.md). 
+This repository currently contains the **P3 Serving Output, Number Check & Change Trace**. This step adds the serving layer along with checks to ensure the pipeline is functioning properly. The build explanation, run order and check results are included at the bottom of [p2-build.md](docs/p2-build.md). 
 
 ## The Cattle Cycle
 Beef cattle numbers rise and fall in a cycle of roughly 8–12 years:
