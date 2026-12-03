@@ -119,7 +119,9 @@ Run in processing location **US**, in project `ust-seis732` (given permissions a
 | 1 | [02-ingest.sql](../sql/02-ingest.sql) | Creates `ccr_raw` and copies the filtered source rows into `ccr_raw.nass_cattle_jan1`, then verifies the load | Read access to `bigquery-public-data.usda_nass_agriculture` (publicly available) | `CREATE SCHEMA IF NOT EXISTS` (no change if present); `CREATE OR REPLACE TABLE` **replaces** Raw and resets `extracted_at` |
 | 2 | [03-curate.sql](../sql/03-curate.sql) | Creates `ccr_curated`, the three dimensions and the fact table, then verifies the build | `ccr_raw.nass_cattle_jan1` from step 1 | Every table uses `CREATE OR REPLACE`, so Curated is **rebuilt from Raw** each run. The trace query at the bottom is read-only and scans the public source (~940 MB), so run it separately. |
 | 3 | [04-acceptance.sql](../sql/04-acceptance.sql) | Runs Check 1 (grain and relationships) and Check 2 (U.S. = sum of states) | All four Curated tables from step 2 | Read-only; changes nothing. Run each check separately. |
-| 4 | [05-serve.sql](../sql/05-serve.sql) | Creates `ccr_serving`, the view `v_state_inventory_annual` and the table `mart_mn_lead_lag` | All four Curated tables from step 2 | The view and table use `CREATE OR REPLACE`, so Serving is **rebuilt from Curated** each run |
+| 4 | [05-serve.sql](../sql/05-serve.sql) | Creates `ccr_serving`, the view `v_state_inventory_annual` and the table `mart_mn_lead_lag` | All four Curated tables from step 2 | The view and table use `CREATE OR REPLACE`, so Serving is rebuilt from Curated each run |
+| 5 | [06-serving-check.sql](../sql/06-serving-check.sql) | Recalculates the TN, NE and OK correlations straight from Raw (Q3) and traces Minnesota's 2022 `rel_yoy_chg` from Raw to Serving (Q4) | `ccr_raw.nass_cattle_jan1` from step 1 and Serving from step 4 | Read-only; changes nothing. Run each query separately. |
+| 6 | [07-change-test.sql](../sql/07-change-test.sql) | P3 same-input rerun comparison, changed-input test and restore | Steps 1–4 | Creates `ccr_serving.p3_baseline_mart`, `ccr_serving.p3_baseline_view` and the test copy `ccr_raw.nass_cattle_jan1_test`. The two UPDATEs change **only the test copy**, never `ccr_raw.nass_cattle_jan1`. During the test, 03 and 04 are pointed at the test copy, then pointed back afterward. |
 
 **Comparing a rerun with this build:** the expected and observed values are in the run-results tables in sections 1–3 (Raw 10,143; dimensions 51 / 2 / 103; fact 10,143; both checks pass). A different Raw count or `MAX(load_time)` means the source changed before anything else is compared.
 
@@ -215,16 +217,13 @@ The model ([model.md](model.md)) is unchanged by this build: the tables and colu
 | U.S. beef cows 2021 → 2022 | 30,843,600 → 30,125,100 (−2.33%) |
 | **Expected `rel_yoy_chg`** | 0.0746 − (−0.0233) = **0.0979** |
 | **Observed `rel_yoy_chg`** | **0.0979** |
-
-Also update the field-trace table in section 2. Replace the two "planned" rows with:
-
 | Serving | `rel_yoy_chg` in `v_state_inventory_annual` (MN % change − U.S. % change) | 0.0979 |
 | Serving | `mart_mn_lead_lag`: Minnesota's `rel_yoy_chg` correlated with each state's, k years earlier | TN k=2 early 0.3618 |
 | Audience output | Candidate leader states for Minnesota producers | TN (2 yrs), OK (3 yrs) |
 
-Build-note text for Part 3A
 
 ## Part 3: Change one number and trace it
+Queries: [07-change-test.sql](../sql/07-change-test.sql)
 
 ### Same-input rerun
 Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart` and `p3_baseline_view`. The full pipeline was then rerun with the same input (02 → 03 → 04 → 05).
@@ -232,15 +231,12 @@ Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart`
 | Check | Expected | Observed |
 |---|---|---|
 | Raw rows / newest `load_time` | 10,143 / 2022-01-31 15:05:53 | 10,143 / 2022-01-31 15:05:53 |
-| `extracted_at` | New timestamp (by design) | 2026-12-03 02:40:20.805103 UTC |
+| `extracted_at` | New timestamp (by design) | Dec 2, 2026, 9:39:00 PM UTC-6 |
 | Acceptance checks 1 and 2 | Pass | Pass |
 | Mart rows (baseline / rerun) | 196 / 196 | 196 / 196 |
 | Mart rows with any changed value | 0 | 0 |
 
 **Result:** the final Serving rows and values match. Only `extracted_at` changed.
-
-## Part 3: Change one number and trace it
-Queries: [07-change-test.sql](../sql/07-change-test.sql)
 
 ### Same-input rerun
 Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart` and `p3_baseline_view`. The full pipeline was then rerun with the same input (02 → 03 → 04 → 05). After each run, the mart's `last_modified` was checked to confirm 05 had rebuilt it.
@@ -297,9 +293,9 @@ The test copy was set back to `'335,000'` (1 row modified, confirmed by reading 
 
 | Check | Expected | Observed |
 |---|---|---|
-| Mart vs baseline: changed rows | 0 | <…> |
-| View vs baseline: changed rows | 0 | <…> |
-| Check 2, beef cows | 103 / 103 | <…> |
+| Mart vs baseline: changed rows | 0 | 0 |
+| View vs baseline: changed rows | 0 | 0 |
+| Check 2, beef cows | 103 / 103 | 103 / 103 |
 
 Afterward, 03 and 04 were pointed back at `ccr_raw.nass_cattle_jan1`
 
@@ -307,4 +303,3 @@ Afterward, 03 and 04 were pointed back at `ccr_raw.nass_cattle_jan1`
 - I used Claude to draft 05-serve.sql, 06-serving-check.sql, 07-change-test.sql and the structure of the markdown file.
 - I ran every query myself in BigQuery after checking the bytes estimate.
 - I checked the Serving results against an independent recalculation from Raw (Q3), a hand calculation for Minnesota 2022 (Q4), and P1 Query 8.
-- Claude's placeholder UPDATE was run as written. Check 2 caught the error, and I traced it to the stored value.
