@@ -93,8 +93,9 @@ The joins to the dimensions neither dropped nor duplicated rows: fact rows = Raw
 | Source | `animals_products.value` (STRING) | "360,000" |
 | Raw | `nass_cattle_jan1.value`, copied unchanged | "360,000" |
 | Curated | `head_count = SAFE_CAST(REPLACE(TRIM(value), ',', '') AS INT64)` | 360000 |
-| Serving (*planned, P3*) | `rel_yoy_chg` in `v_state_inventory_annual` → `mart_mn_lead_lag` | — |
-| Audience output (*planned*) | Candidate leader states for Minnesota producers | — |
+| Serving | `rel_yoy_chg` in `v_state_inventory_annual` (MN % change − U.S. % change) | 0.0979 |
+| Serving | `mart_mn_lead_lag`: Minnesota's `rel_yoy_chg` correlated with each state's, k years earlier | TN k=2 early 0.3618 |
+| Audience output | Candidate leader states for Minnesota producers | TN (2 yrs), OK (3 yrs) |
 
 Trace query: bottom of [03-curate.sql](../sql/03-curate.sql)
 
@@ -235,11 +236,6 @@ Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart`
 | Acceptance checks 1 and 2 | Pass | Pass |
 | Mart rows (baseline / rerun) | 196 / 196 | 196 / 196 |
 | Mart rows with any changed value | 0 | 0 |
-
-**Result:** the final Serving rows and values match. Only `extracted_at` changed.
-
-### Same-input rerun
-Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart` and `p3_baseline_view`. The full pipeline was then rerun with the same input (02 → 03 → 04 → 05). After each run, the mart's `last_modified` was checked to confirm 05 had rebuilt it.
 
 **Result:** the final Serving rows and values match. Only `extracted_at` changed, which is expected because 02 records when each copy is made.
 
