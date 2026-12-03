@@ -1,11 +1,11 @@
 # A Cattle Cycle Review
 U.S. and Minnesota beef cattle inventory, 1920–2022 (USDA NASS data as of Jan 1, 2022)
 ---
-**Author:** Adam Taylor  ·  **Course:** SEIS 732 Data Warehousing  ·  **Status:** P2 – Working Ingestion, Curation & Acceptance Checks
+**Author:** Adam Taylor  ·  **Course:** SEIS 732 Data Warehousing  ·  **Status:** P3 – Serving Output, Number Check & Change Trace
 ---
 
 ## Purpose
-This repository currently contains the **P2 Working Ingestion, Curation & Acceptance Checks**. This step outlines the pipeline of source to raw, raw to curated, and curated to an executable table. The build explanation, run order and check results are included in the **p2-build.md**. 
+This repository currently contains the **P3 Serving Output, Number Check & Change Trace**. This step adds the serving layer along with checks to ensure the pipeline is functioning properly. The build explanation, run order and check results are included at the bottom of [p2-build.md](../docs/p2-build.md). 
 
 ## The Cattle Cycle
 Beef cattle numbers rise and fall in a cycle of roughly 8–12 years:
@@ -13,6 +13,15 @@ Beef cattle numbers rise and fall in a cycle of roughly 8–12 years:
 - A heifer takes about 2 years to produce a calf, and that calf takes another 1–2 years to reach market. So extra supply arrives years later, and prices drop.
 - When prices are low, ranchers sell off cows and the herd shrinks. That eventually tightens supply, prices rise again, and the cycle repeats.
 ---
+## P3 files
+
+| File | What it contains |
+|---|---|
+| [docs/p2-build.md](docs/p2-build.md) | P3 section: Serving output, number check, same-input rerun and changed-input trace |
+| [sql/05-serve.sql](sql/05-serve.sql) | Curated → Serving: `v_state_inventory_annual` and `mart_mn_lead_lag` |
+| [sql/06-serving-check.sql](sql/06-serving-check.sql) | Independent recalculation of Serving numbers from Raw |
+| [sql/07-change-test.sql](sql/07-change-test.sql) | Rerun comparison, changed-input test and restore |
+
 ## P2 files
 
 | File | What it contains |
@@ -82,6 +91,9 @@ sql/
   02-ingest.sql
   03-curate.sql
   04-acceptance.sql
+  05-serve.sql
+  06-serving-check.sql
+  07-change-test.sql
 ```
 
 ## Data handling
@@ -96,5 +108,5 @@ sql/
 | P0 – Need, audience, dataset & feasibility | p0-submission | complete 10/14 |
 | P1 - Grain, Model, History & Pipeline Plan | p1-submission | complete 10/28 |
 | P2 - Working Ingestion, Curation & Acceptance Checks| p2-submission | complete 11/20 |
-| P3 | | |
+| P3 - Serving Output, Check & Change Trace | p3-submission | complete 12/2 |
 | P4 | | |
