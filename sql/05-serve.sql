@@ -55,7 +55,7 @@ WHERE x.state_alpha != 'MN'
 GROUP BY 1, 2, 4
 HAVING n_years >= 30;
 
--- Q1. Candidate leaders (expected: TN k=2, NE k=2, OK k=3)
+-- Q1. Candidate leaders (observed: TN k=2, OK k=3; NE k=2 is a near-miss, early 0.1976)
 SELECT leader_state_alpha, lead_years, n_years, r_all, r_early_to_1990, r_late_after_1990
 FROM `ust-seis732.ccr_serving.mart_mn_lead_lag`
 WHERE lead_years BETWEEN 1 AND 3
@@ -67,7 +67,7 @@ SELECT lead_years, COUNT(*) AS states
 FROM `ust-seis732.ccr_serving.mart_mn_lead_lag`
 GROUP BY ROLLUP(lead_years) ORDER BY lead_years NULLS LAST;
 
---Q2b. Your three states, even if they fail the rule (checks the NE 0.20 question)
+-- Q2b. P1 candidate states (TN, NE k=2; OK k=3), shown even if they fail the rule
 SELECT leader_state_alpha, lead_years, n_years, r_all, r_early_to_1990, r_late_after_1990
 FROM `ust-seis732.ccr_serving.mart_mn_lead_lag`
 WHERE (leader_state_alpha IN ('TN','NE') AND lead_years = 2)
