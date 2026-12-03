@@ -119,6 +119,7 @@ Run in processing location **US**, in project `ust-seis732` (given permissions a
 | 1 | [02-ingest.sql](../sql/02-ingest.sql) | Creates `ccr_raw` and copies the filtered source rows into `ccr_raw.nass_cattle_jan1`, then verifies the load | Read access to `bigquery-public-data.usda_nass_agriculture` (publicly available) | `CREATE SCHEMA IF NOT EXISTS` (no change if present); `CREATE OR REPLACE TABLE` **replaces** Raw and resets `extracted_at` |
 | 2 | [03-curate.sql](../sql/03-curate.sql) | Creates `ccr_curated`, the three dimensions and the fact table, then verifies the build | `ccr_raw.nass_cattle_jan1` from step 1 | Every table uses `CREATE OR REPLACE`, so Curated is **rebuilt from Raw** each run. The trace query at the bottom is read-only and scans the public source (~940 MB), so run it separately. |
 | 3 | [04-acceptance.sql](../sql/04-acceptance.sql) | Runs Check 1 (grain and relationships) and Check 2 (U.S. = sum of states) | All four Curated tables from step 2 | Read-only; changes nothing. Run each check separately. |
+| 4 | [05-serve.sql](../sql/05-serve.sql) | Creates `ccr_serving`, the view `v_state_inventory_annual` and the table `mart_mn_lead_lag` | All four Curated tables from step 2 | The view and table use `CREATE OR REPLACE`, so Serving is **rebuilt from Curated** each run |
 
 **Comparing a rerun with this build:** the expected and observed values are in the run-results tables in sections 1–3 (Raw 10,143; dimensions 51 / 2 / 103; fact 10,143; both checks pass). A different Raw count or `MAX(load_time)` means the source changed before anything else is compared.
 
@@ -148,3 +149,162 @@ The model ([model.md](model.md)) is unchanged by this build: the tables and colu
   - Confirmed the geography list (51 rows, national row FIPS 99) before building `dim_state`, which led to sorting FIPS codes numerically.
   - Traced one value (Minnesota beef cows, 2022: "360,000" → 360000) through every layer.
 
+# P3 Build
+
+## Part 1: Build a Serving output
+- **Intended users:** Minnesota cow-calf producers
+- **Question answered:** Which states' beef cow herd changes run 1–3 years ahead of Minnesota's?
+- **Serving output:** `ccr_serving.mart_mn_lead_lag`
+- **One row represents:** one leader state and one lead of k years (k = 0–3). The row holds the correlation between that state's beef cow change relative to the U.S. in year *t* and Minnesota's in year *t + k*, for all years, up to 1990, and after 1990. k = 0 is the same-year baseline, not a lead.
+- [05-serve.sql](../sql/05-serve.sql) creates:
+  - `ccr_serving` dataset
+  - `ccr_serving.v_state_inventory_annual` (view): one row per state or national level and year, with beef cows, heifers, `heifer_ratio`, `yoy_chg`, the U.S. change that year (`us_yoy_chg`) and `rel_yoy_chg` (state change minus U.S. change). It reads the current Curated rows (`is_current = TRUE`).
+  - `ccr_serving.mart_mn_lead_lag` (table): built from the view. It uses the same logic as [P1 Query 8](../sql/01_source_profile.sql), so the two results can be compared directly.
+
+### Rules carried from P1 into Serving
+- **Consecutive years only:** `yoy_chg` is NULL when the prior beef cow year is missing, so no change spans a gap.
+- **National trend removed:** `rel_yoy_chg = yoy_chg − us_yoy_chg`, using the published U.S. row. Check 2 shows it equals the sum of the states.
+- **Missing heifers:** `heifer_ratio` is NULL when either count is missing, never 0.
+- **Minimum history:** a state and lead are kept only if `n_years >= 30`.
+- **Rounding:** correlations are rounded to 4 decimals, not P1's 2, so the small shifts in Part 3 stay visible and reruns compare exactly.
+- **Labels:** every row carries `data_as_of = 'As of Jan 1, 2022'` and `signal_note = 'Candidate signal, not a forecast'`. These two columns were added to the P1 model for the Risk label check.
+
+### Reading the output
+- **Candidate leader rule:** k = 1–3, with `r_early_to_1990 >= 0.2` and `r_late_after_1990 >= 0.2`.
+- **`n_years`** counts Minnesota years matched, as P1 did. For complete states, the first leader year (1920) has no prior year, so CORR uses `n_years − 1` pairs.
+- **The signals are weak:** r ≈ 0.2 explains about 5% of the variation in Minnesota's later change. They are states to watch, not forecasts.
+
+### [05-serve.sql](../sql/05-serve.sql) Run Results
+
+| Check | Expected | Observed |
+|---|---|---|
+| Mart rows | 196 (49 states × 4 leads), if every state has ≥ 30 years | 196 |
+| Rows per lead (k = 0/1/2/3) | 49 each | 49 / 49 / 49 / 49 |
+| Candidate leaders (k = 1–3, early and late ≥ 0.2) | TN k=2, NE k=2, OK k=3 (P1 Query 8) | TN k=2, OK k=3 |
+| TN, k = 2 (early / late) | 0.36 / 0.21 (P1, 2 dp) | 0.3618 / 0.2130 |
+| OK, k = 3 (early / late) | 0.24 / 0.22 | 0.2374 / 0.2163 |
+| NE, k = 2 (early / late) | 0.20 / 0.23 | 0.1976 / 0.2330 |
+
+**Nebraska difference:** P1 rounded correlations to 2 decimals, so Nebraska's early value (0.1976) displayed as 0.20 and was counted as passing. The mart keeps 4 decimals and applies the 0.2 threshold to the unrounded value, so Nebraska falls just short. The threshold is unchanged: Nebraska is reported as a **near-miss**, and the candidate leaders are Tennessee (2 years ahead) and Oklahoma (3 years ahead).
+
+## Part 2: Check one number
+
+**Number checked:** Tennessee, lead 2 years, `r_early_to_1990` in `ccr_serving.mart_mn_lead_lag`. It is the strongest candidate signal and the main answer to the question.
+
+**Independent query:** Q3 in [06-serving-check.sql](../sql/06-serving-check.sql) recalculates the correlations straight from `ccr_raw.nass_cattle_jan1` using the P1 Query 8 logic. It does not read Curated or Serving.
+
+| State, lead | Measure | Expected (Raw query) | Observed (mart) |
+|---|---|---|---|
+| **TN, 2** | **`r_early_to_1990`** | **0.3618** | **0.3618** |
+| TN, 2 | `r_all` / late / `n_years` | 0.3264 / 0.2130 / 101 | 0.3264 / 0.2130 / 101 |
+| OK, 3 | `r_all` / early / late | 0.2322 / 0.2374 / 0.2163 | 0.2322 / 0.2374 / 0.2163 |
+| NE, 2 | `r_all` / early / late | 0.1998 / 0.1976 / 0.2330 | 0.1998 / 0.1976 / 0.2330 |
+
+**What the comparison checks:** that the Curated type conversion, the dimension-key joins, the Serving pivot, the consecutive-year rule, the U.S. subtraction and the year *t* to *t + k* join together give the same result as a direct calculation from Raw.
+
+**Unexpected difference:** P1 listed Nebraska as a third leader (0.20 / 0.23). The mart does not. Both the Raw query and the mart give Nebraska's early value as 0.1976. It displayed as 0.20 in P1 because P1 rounded to 2 decimals before the 0.2 rule was applied. The pipeline seems to be working properly, so with the rule staying at 0.2 on unrounded values, Nebraska is reported as a near-miss.
+
+### Explanation extended to Serving
+`rel_yoy_chg` in `v_state_inventory_annual` is the year-over-year % change in Curated `head_count`, for rows where class = Beef cows and `is_current = TRUE`. It is NULL unless the prior `dim_date.year` is exactly one year earlier. The published U.S. row's change for the same year is then subtracted. `mart_mn_lead_lag` correlates each state's `rel_yoy_chg` in year *t* with Minnesota's in year *t + k*.
+
+**Checked for Minnesota 2022** (Q4 in [06-serving-check.sql](../sql/06-serving-check.sql)):
+
+| Input (Raw) | Value |
+|---|---|
+| MN beef cows 2021 → 2022 | 335,000 → 360,000 (+7.46%) |
+| U.S. beef cows 2021 → 2022 | 30,843,600 → 30,125,100 (−2.33%) |
+| **Expected `rel_yoy_chg`** | 0.0746 − (−0.0233) = **0.0979** |
+| **Observed `rel_yoy_chg`** | **0.0979** |
+
+Also update the field-trace table in section 2. Replace the two "planned" rows with:
+
+| Serving | `rel_yoy_chg` in `v_state_inventory_annual` (MN % change − U.S. % change) | 0.0979 |
+| Serving | `mart_mn_lead_lag`: Minnesota's `rel_yoy_chg` correlated with each state's, k years earlier | TN k=2 early 0.3618 |
+| Audience output | Candidate leader states for Minnesota producers | TN (2 yrs), OK (3 yrs) |
+
+Build-note text for Part 3A
+
+## Part 3: Change one number and trace it
+
+### Same-input rerun
+Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart` and `p3_baseline_view`. The full pipeline was then rerun with the same input (02 → 03 → 04 → 05).
+
+| Check | Expected | Observed |
+|---|---|---|
+| Raw rows / newest `load_time` | 10,143 / 2022-01-31 15:05:53 | 10,143 / 2022-01-31 15:05:53 |
+| `extracted_at` | New timestamp (by design) | 2026-12-03 02:40:20.805103 UTC |
+| Acceptance checks 1 and 2 | Pass | Pass |
+| Mart rows (baseline / rerun) | 196 / 196 | 196 / 196 |
+| Mart rows with any changed value | 0 | 0 |
+
+**Result:** the final Serving rows and values match. Only `extracted_at` changed.
+
+## Part 3: Change one number and trace it
+Queries: [07-change-test.sql](../sql/07-change-test.sql)
+
+### Same-input rerun
+Before rerunning, the mart and view were saved to `ccr_serving.p3_baseline_mart` and `p3_baseline_view`. The full pipeline was then rerun with the same input (02 → 03 → 04 → 05). After each run, the mart's `last_modified` was checked to confirm 05 had rebuilt it.
+
+**Result:** the final Serving rows and values match. Only `extracted_at` changed, which is expected because 02 records when each copy is made.
+
+### Changed-input test
+**Value changed:** Minnesota beef cows, Jan 1 2021. Original Raw `value` `'335,000'` changed to `'324,950'` (−3%) in the test copy `ccr_raw.nass_cattle_jan1_test`, matching the revised P1 history test.
+
+**Steps rerun:** 03-curate.sql (all four Raw references pointed at the test copy) → 04-acceptance.sql (Check 1's Raw reference pointed at the test copy) → 05-serve.sql. 02-ingest.sql was not rerun, because it is the step that loads Raw.
+
+**Predicted before the change:** only Minnesota 2021 and 2022 change in the view. In the mart, `r_early_to_1990` and `n_years` stay the same (both changed years are after 1990), and `r_all` and `r_late_after_1990` shift.
+
+**Curated**
+| Field | Before | After |
+|---|---|---|
+| MN beef cows 2021 `head_count` | 335,000 | 324,950 |
+| Check 2 (U.S. = sum of states), beef cows | 103 / 103 match | 102 / 103, max difference 10,050 |
+
+Check 2 fails on purpose - one state changed and the published U.S. total did not. Check 1 still passes, because Raw and Curated agree.
+
+**Serving view (`v_state_inventory_annual`):** only two rows changed, both Minnesota.
+| MN year | Field | Before | After |
+|---|---|---|---|
+| 2021 | `beef_cows` | 335,000 | 324,950 |
+| 2021 | `heifer_ratio` | 0.2388 | 0.2462 |
+| 2021 | `yoy_chg` | −0.0822 | −0.1097 |
+| 2021 | `rel_yoy_chg` | −0.0664 | −0.0939 |
+| 2022 | `yoy_chg` | 0.0746 | 0.1079 |
+| 2022 | `rel_yoy_chg` | 0.0979 | 0.1312 |
+
+The 2022 `heifer_ratio` did not change, because it uses same-year counts (the P1 correction noted in P2).
+
+**Serving mart (`mart_mn_lead_lag`)**
+| Measure | Result |
+|---|---|
+| Rows changed | 196 of 196 (Minnesota is the reference series in every row) |
+| Largest change in `r_early_to_1990` / `n_years` | 0 / 0 |
+| Largest change in `r_all` | 0.0182 (AK, k = 3); 14 rows changed by ≥ 0.01 |
+| Largest change in `r_late_after_1990` | 0.0702 (SD, k = 0) |
+
+| Candidate leader | `r_all` | Late (after 1990) | Still passes |
+|---|---|---|---|
+| TN, k = 2 | 0.3264 → 0.3216 | 0.2130 → 0.2019 | Yes |
+| OK, k = 3 | 0.2322 → 0.2321 | 0.2163 → 0.2166 | Yes |
+| NE, k = 2 (near-miss) | 0.1998 → 0.1957 | 0.2330 → 0.2089 | No (early 0.1976) |
+
+Candidate leaders after the change (k = 1–3, early and late ≥ 0.2): TN k=2, OK k=3, from the Q1 rerun
+
+**Interpretation:** the leader list did not change, as P1 predicted. But P1's bound of "less than 0.01" would have failed for 14 of 196 rows, which supports the P2 decision to report the size of the change instead. The late-period correlations are the most sensitive, because they rest on about 30 years. Tennessee's late value is now only 0.0019 above the 0.2 threshold, so a single revision could move a state on or off the list. This is why the output is labeled "candidate signal, not a forecast."
+
+### Restore
+The test copy was set back to `'335,000'` (1 row modified, confirmed by reading the stored value), and 03 → 04 → 05 were rerun
+
+| Check | Expected | Observed |
+|---|---|---|
+| Mart vs baseline: changed rows | 0 | <…> |
+| View vs baseline: changed rows | 0 | <…> |
+| Check 2, beef cows | 103 / 103 | <…> |
+
+Afterward, 03 and 04 were pointed back at `ccr_raw.nass_cattle_jan1`
+
+### AI and tool use (P3)
+- I used Claude to draft 05-serve.sql, 06-serving-check.sql, 07-change-test.sql and the structure of the markdown file.
+- I ran every query myself in BigQuery after checking the bytes estimate.
+- I checked the Serving results against an independent recalculation from Raw (Q3), a hand calculation for Minnesota 2022 (Q4), and P1 Query 8.
+- Claude's placeholder UPDATE was run as written. Check 2 caught the error, and I traced it to the stored value.
