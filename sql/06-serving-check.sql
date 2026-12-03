@@ -1,5 +1,9 @@
-Q3. Expected values, calculated from Raw (does not read Curated or Serving)
--- Independent recalculation of the mart correlations from ccr_raw, using P1 Query 8 logic.
+-- 06-serving-check.sql
+-- P3 Part 2: independent checks of Serving numbers against Raw. Read-only. Processing location: US.
+
+-- Q3. Expected TN/NE/OK correlations, recalculated from ccr_raw using P1 Query 8 logic.
+--     Does not read Curated or Serving. Compare with 05-serve.sql Q2b.
+--     Observed: identical to 4 decimals (TN k=2 r_early_to_1990 = 0.3618 in both).
 WITH cows AS (
   SELECT agg_level_desc, state_alpha,
          SAFE_CAST(year AS INT64) AS yr,
@@ -33,15 +37,14 @@ JOIN mn m ON m.yr = x.yr + k
 WHERE (x.state_alpha IN ('TN','NE') AND k = 2) OR (x.state_alpha = 'OK' AND k = 3)
 GROUP BY 1, 2
 ORDER BY 1;
-Compare Q3 with Q2b. They should match to 4 decimals. In the build note, record TN k=2 r_early_to_1990 as your "one number."
 
-Q4. Field trace for Minnesota 2022, extended to Serving (for the "extend one explanation" part)
--- Serving value
+-- Q4a. Serving value: Minnesota rel_yoy_chg, 2021-2022.
 SELECT year, beef_cows, yoy_chg, us_yoy_chg, rel_yoy_chg
 FROM `ust-seis732.ccr_serving.v_state_inventory_annual`
 WHERE state_alpha = 'MN' AND year IN (2021, 2022);
 
--- Expected, computed by hand from Raw
+-- Q4b. Expected Minnesota 2022 rel_yoy_chg, computed from Raw.
+--      Observed: 0.0979 here and in Q4a.
 WITH r AS (
   SELECT state_alpha, SAFE_CAST(year AS INT64) AS yr,
          SAFE_CAST(REPLACE(TRIM(value), ',', '') AS INT64) AS head
@@ -58,29 +61,3 @@ SELECT
   - (MAX(IF(state_alpha='US' AND yr=2022, head, NULL)) / MAX(IF(state_alpha='US' AND yr=2021, head, NULL)) - 1)
     AS expected_rel_yoy_chg_2022
 FROM r;
-Check the national row's state_alpha first (SELECT DISTINCT state_alpha FROM ccr_raw... WHERE agg_level_desc='NATIONAL'). If it isn't 'US', change it in both places.
-
----
-
-Step 3: Part 3A, same-input rerun
-
-Q5. Save baselines (before anything is rerun)
-CREATE OR REPLACE TABLE `ust-seis732.ccr_serving.p3_baseline_mart` AS
-SELECT * FROM `ust-seis732.ccr_serving.mart_mn_lead_lag`;
-
-CREATE OR REPLACE TABLE `ust-seis732.ccr_serving.p3_baseline_view` AS
-SELECT * FROM `ust-seis732.ccr_serving.v_state_inventory_annual`;
-
-Then rerun the full pipeline: 02-ingest.sql → 03-curate.sql → 04-acceptance.sql → 05-serve.sql. Confirm 10,143 Raw rows and load_time 2022-01-31 15:05:53, and note the new extracted_at.
-
-Q6. Compare with the baseline (expected: equal row counts and 0 changed rows)
-SELECT
-  (SELECT COUNT(*) FROM `ust-seis732.ccr_serving.p3_baseline_mart`) AS baseline_rows,
-  (SELECT COUNT(*) FROM `ust-seis732.ccr_serving.mart_mn_lead_lag`) AS current_rows,
-  (SELECT COUNT(*)
-     FROM `ust-seis732.ccr_serving.p3_baseline_mart` b
-     FULL JOIN `ust-seis732.ccr_serving.mart_mn_lead_lag` a USING (leader_state_key, lead_years)
-     WHERE b.n_years IS DISTINCT FROM a.n_years
-        OR b.r_all IS DISTINCT FROM a.r_all
-        OR b.r_early_to_1990 IS DISTINCT FROM a.r_early_to_1990
-        OR b.r_late_after_1990 IS DISTINCT FROM a.r_late_after_1990) AS changed_rows;
