@@ -44,18 +44,12 @@ Page 1 gives one number per state. Page 2 shows the pattern behind that number.
 2. **DAX:** `MN Rel Change` returns `rel_yoy_chg` for `state_alpha = 'MN'` in the year on the axis.
 3. **Serving view:** `ust-seis732.ccr_serving.v_state_inventory_annual`, row MN, 2022, `rel_yoy_chg = 0.0979`. It is built by [05-serve.sql](../sql/05-serve.sql).
 4. **Hand check:** Q4 in [06-serving-check.sql](../sql/06-serving-check.sql). Minnesota beef cows went from 335,000 to 360,000 (+7.46%) while U.S. beef cows went from 30,843,600 to 30,125,100 (−2.33%): 0.0746 − (−0.0233) = 0.0979.
-5. **Shifted line check:** the Tennessee line at 2022 shows [X.X%], which matches Tennessee's 2020 `rel_yoy_chg` of [0.0XXX] in the same view. Query:
-   ```sql
-   SELECT state_alpha, year, rel_yoy_chg
-   FROM `ust-seis732.ccr_serving.v_state_inventory_annual`
-   WHERE state_alpha IN ('MN','TN') AND year IN (2020, 2022);
-   ```
 
 ## Freshness and refresh
 - **Data last updated:** the NASS source ends at Jan 1, 2022. Google's public copy reads "Data Updated On: 2023-03-18". No newer data will appear unless Google refreshes the public dataset.
 - **Report last refreshed:** Dec 17, 2026. The screenshots in [../powerbi/](../powerbi/) were taken the same day.
 - **How to refresh:** in project `ust-seis732` (location US), run 02 → 03 → 04 → 05 in order (see the run order in [p2-build.md](p2-build.md)). Confirm that both acceptance checks pass and that Q1 in 05-serve.sql still lists the candidate leaders. Then refresh the dataset in Power BI, retake the screenshots, and update the refresh date here and in the README.
-- **Power BI tables used** ([Import / DirectQuery] from BigQuery):
+- **Power BI tables used** Import from BigQuery:
   - `ccr_curated.dim_state`, linked to both Serving objects on `state_key`
   - `ccr_serving.mart_mn_lead_lag` (page 1)
   - `ccr_serving.v_state_inventory_annual` (page 2)
