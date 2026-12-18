@@ -15,7 +15,7 @@ Beef cattle numbers rise and fall in a cycle of roughly 8–12 years:
 ---
 ## P4 product
 
-**[Open the report in Power BI](https://app.powerbi.com/groups/me/reports/a582179d-7332-4ac1-ae82-f780ffe07d4a)** · Data as of Jan 1, 2022 · Report last refreshed [DATE]
+**[Open the report in Power BI](https://app.powerbi.com/groups/me/reports/a582179d-7332-4ac1-ae82-f780ffe07d4a)** · Data as of Jan 1, 2022 · Report last refreshed December 17th, 2026
 - **Page 1** maps which states' beef cow herds have moved 1–3 years ahead of Minnesota's. Current candidate leaders: **Oklahoma** (3 years ahead) and **Tennessee** (2 years ahead).
 - **Page 2** lines up Minnesota's herd changes with a chosen leader state's, shifted by its lead, and shows Minnesota's heifer ratio.
 
