@@ -1,0 +1,76 @@
+// DAX in the P4 Power BI report
+// Sources: ust-seis732.ccr_serving.mart_mn_lead_lag and
+//          ust-seis732.ccr_serving.v_state_inventory_annual (both built by sql/05-serve.sql)
+// Relationships: dim_state[state_key] 1 -> * mart_mn_lead_lag, 1 -> * v_state_inventory_annual
+//                Years is not related to any table.
+
+// Page 1 measures (table: mart_mn_lead_lag) 
+// The weaker of the two period correlations. A state scores high only if
+// the signal held both up to 1990 and after 1990 (same rule as Q1 in 05-serve.sql).
+Signal Strength =
+MIN (
+    AVERAGE ( mart_mn_lead_lag[r_early_to_1990] ),
+    AVERAGE ( mart_mn_lead_lag[r_late_after_1990] )
+)
+
+// Strongest Signal Strength across leads 1-3 (lead 0 is the same-year baseline).
+Best Signal =
+MAXX (
+    FILTER ( VALUES ( mart_mn_lead_lag[lead_years] ), mart_mn_lead_lag[lead_years] >= 1 ),
+    [Signal Strength]
+)
+
+// The lead (years) that produced Best Signal; on a tie, the longer lead.
+Best Lead =
+MAXX (
+    TOPN (
+        1,
+        FILTER ( VALUES ( mart_mn_lead_lag[lead_years] ), mart_mn_lead_lag[lead_years] >= 1 ),
+        [Signal Strength], DESC
+    ),
+    mart_mn_lead_lag[lead_years]
+)
+//Page 2 table and measures
+// Year axis not related to other tables, so one line can be shifted by a lead.
+Years = VALUES ( v_state_inventory_annual[year] )
+
+// Minnesota's yearly beef cow change minus the U.S. change, for the year on the axis.
+MN Rel Change =
+VAR y = SELECTEDVALUE ( Years[year] )
+RETURN
+    CALCULATE (
+        AVERAGE ( v_state_inventory_annual[rel_yoy_chg] ),
+        REMOVEFILTERS ( dim_state ),
+        v_state_inventory_annual[state_alpha] = "MN",
+        v_state_inventory_annual[year] = y
+    )
+
+// The selected state's change from [Best Lead] years earlier,
+// so it lines up with the Minnesota year it is supposed to lead.
+Leader Rel Change (shifted) =
+VAR y  = SELECTEDVALUE ( Years[year] )
+VAR st = SELECTEDVALUE ( dim_state[state_key] )
+VAR k  = [Best Lead]
+RETURN
+    CALCULATE (
+        AVERAGE ( v_state_inventory_annual[rel_yoy_chg] ),
+        REMOVEFILTERS ( dim_state ),
+        v_state_inventory_annual[state_key] = st,
+        v_state_inventory_annual[year] = y - k
+    )
+
+// Minnesota replacement heifers per beef cow (NULL when either count is missing).
+MN Heifer Ratio =
+VAR y = SELECTEDVALUE ( Years[year] )
+RETURN
+    CALCULATE (
+        AVERAGE ( v_state_inventory_annual[heifer_ratio] ),
+        REMOVEFILTERS ( dim_state ),
+        v_state_inventory_annual[state_alpha] = "MN",
+        v_state_inventory_annual[year] = y
+    )
+
+// Title of the top chart on page 2.
+Page 2 Title =
+"Minnesota vs. " & SELECTEDVALUE ( dim_state[state_name], "select one state" )
+    & ", shifted " & [Best Lead] & " years ahead"
